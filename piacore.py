@@ -53,6 +53,7 @@ around here.
 every content type, since it's the one piece of visual preview every type
 provides regardless of what else is gated.
 """
+import os
 import re
 import time
 import urllib.error
@@ -307,7 +308,6 @@ def extract_outlinks(texts):
 def write_outlinks_sidecar(page_url, outlinks, out_dir, name_prefix, warc):
     if not outlinks:
         return
-    import os
     path = os.path.join(out_dir, name_prefix + ".outlinks.txt")
     with open(path, "w", encoding="utf-8") as fh:
         fh.write("\n".join(outlinks) + "\n")
