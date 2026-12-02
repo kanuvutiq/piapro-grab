@@ -1,0 +1,293 @@
+#!/usr/bin/env python3
+"""Offline test of pipeline.py with seesaw stubbed out.
+
+seesaw itself needs tornado 4.x, which will not install on a modern Python,
+so this test injects a minimal stub module tree and then exercises
+everything the pipeline actually owns -- same structure as this warrior
+family's other *-grab projects' test_pipeline.py.
+
+Run: python3 tests/test_pipeline.py
+"""
+import hashlib
+import json
+import os
+import shutil
+import sys
+import tempfile
+import types
+
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir)
+sys.path.insert(0, ROOT)
+
+
+class _Item(dict):
+    def log_output(self, *a):
+        pass
+
+
+class SimpleTask(object):
+    def __init__(self, name):
+        self.name = name
+
+    def process(self, item):
+        raise NotImplementedError
+
+
+class LimitConcurrent(object):
+    def __init__(self, n, task):
+        self.n, self.task = n, task
+
+
+class Task(object):
+    pass
+
+
+class NumberConfigValue(object):
+    def __init__(self, **kw):
+        self.kw = kw
+
+
+class ItemInterpolation(str):
+    pass
+
+
+class ItemValue(str):
+    pass
+
+
+class Pipeline(object):
+    def __init__(self, *tasks):
+        self.tasks = tasks
+
+
+class Project(object):
+    def __init__(self, title=None, project_html=None, **kw):
+        self.title = title
+        self.project_html = project_html
+
+
+def realize(x, item):
+    return x
+
+
+class _TrackerTask(SimpleTask):
+    calls = []
+
+    def __init__(self, *a, **kw):
+        SimpleTask.__init__(self, "tracker-stub")
+        self.args, self.kwargs = a, kw
+        _TrackerTask.calls.append((type(self).__name__, a, kw))
+
+    def enqueue(self, item):
+        self.enqueued = item["item_name"]
+        return "enqueued"
+
+    def complete_item(self, item):
+        self.completed = item["item_name"]
+        return "completed"
+
+
+def _tracker_stub(*a, **kw):
+    return _TrackerTask(*a, **kw)
+
+
+def install_stub():
+    seesaw = types.ModuleType("seesaw")
+    seesaw.__version__ = "0.10.0"
+    for name in ("config", "item", "pipeline", "project", "task", "tracker",
+                "externalprocess", "util"):
+        m = types.ModuleType("seesaw." + name)
+        setattr(seesaw, name, m)
+        sys.modules["seesaw." + name] = m
+    sys.modules["seesaw"] = seesaw
+
+    sys.modules["seesaw.config"].realize = realize
+    sys.modules["seesaw.config"].NumberConfigValue = NumberConfigValue
+    sys.modules["seesaw.item"].ItemInterpolation = ItemInterpolation
+    sys.modules["seesaw.item"].ItemValue = ItemValue
+    sys.modules["seesaw.pipeline"].Pipeline = Pipeline
+    sys.modules["seesaw.project"].Project = Project
+    t = sys.modules["seesaw.task"]
+    t.SimpleTask, t.LimitConcurrent, t.Task = SimpleTask, LimitConcurrent, Task
+    tr = sys.modules["seesaw.tracker"]
+    for fn in ("GetItemFromTracker", "PrepareStatsForTracker",
+               "UploadWithTracker"):
+        setattr(tr, fn, _tracker_stub)
+    tr.SendDoneToTracker = _TrackerTask
+    return seesaw
+
+
+install_stub()
+import builtins                                            # noqa: E402
+builtins.downloader = "test-nick"
+import pipeline as P                                       # noqa: E402
+import piacore                                              # noqa: E402
+import warcutil                                             # noqa: E402
+
+
+def test_resolve():
+    r = P.ResolveItem()
+    item = _Item(item_name="content:v2aB\0content:FD4X")
+    r.process(item)
+    assert item["item_count"] == 2
+    assert item["subitems"] == [
+        {"name": "content:v2aB", "type": "content", "id": "v2aB"},
+        {"name": "content:FD4X", "type": "content", "id": "FD4X"},
+    ]
+    bad = _Item(item_name="bogus:thing")
+    try:
+        r.process(bad)
+        raise AssertionError("unknown item type was accepted")
+    except Exception as exc:
+        assert "Unknown item type" in str(exc)
+    print("test_pipeline: ResolveItem parses content:<id> items, rejects junk")
+
+
+def test_prepare_dirs():
+    tmp = tempfile.mkdtemp()
+    try:
+        item = _Item(item_name="content:v2aB", data_dir=tmp)
+        P.PrepareDirectories(warc_prefix="piapro").process(item)
+        assert os.path.isdir(item["item_dir"])
+        base = item["warc_file_base"]
+        want_hash = hashlib.sha1(b"content:v2aB").hexdigest()
+        assert base.startswith("piapro-" + want_hash + "-"), base
+        assert os.path.exists(os.path.join(item["item_dir"], base + ".warc.gz"))
+        assert os.path.exists(os.path.join(item["item_dir"], base + "_data.txt"))
+    finally:
+        shutil.rmtree(tmp)
+    print("test_pipeline: PrepareDirectories makes the ArchiveTeam warc_file_base")
+
+
+def _fake_item(tmp, name="content:v2aB\0content:FD4X"):
+    item = _Item(item_name=name, data_dir=tmp)
+    P.ResolveItem().process(item)
+    P.PrepareDirectories(warc_prefix="piapro").process(item)
+    return item
+
+
+def test_archive_item_mixed_kinds():
+    tmp = tempfile.mkdtemp()
+    real = piacore.archive_content
+
+    def fake_archive_content(cid, out_dir, warc=None, delay=0.0, log=print):
+        if cid == "v2aB":
+            return {"id": cid, "status": "archived", "kind": "3dm",
+                    "meta": {"title": "Test Model", "creator_username": "x",
+                            "download_gated": True},
+                    "preview_image_path": "https://x/y.png",
+                    "mp3_preview_path": None, "mp3_preview_bytes": None}
+        return {"id": cid, "status": "archived", "kind": "music",
+                "meta": {"title": "Test Song", "creator_username": "y",
+                        "download_gated": True},
+                "preview_image_path": "https://x/z.png",
+                "mp3_preview_path": "https://x/z.mp3", "mp3_preview_bytes": 1000}
+
+    piacore.archive_content = fake_archive_content
+    try:
+        item = _fake_item(tmp)
+        P.ArchiveItem().process(item)
+        data_path = os.path.join(item["item_dir"], item["warc_file_base"] + "_data.txt")
+        manifest = json.loads(open(data_path).read())
+        assert manifest["archived"] == 2
+        assert manifest["gated"] == 2   # both are download_gated
+        by_name = {r["name"]: r for r in manifest["results"]}
+        assert by_name["content:v2aB"]["kind"] == "3dm"
+        assert by_name["content:FD4X"]["mp3_preview_bytes"] == 1000
+    finally:
+        piacore.archive_content = real
+        shutil.rmtree(tmp)
+    print("test_pipeline: ArchiveItem archives a mix of content kinds in "
+          "one batch, recording per-kind fields in the manifest")
+
+
+def test_archive_item_not_found_is_bad():
+    tmp = tempfile.mkdtemp()
+    real = piacore.archive_content
+    piacore.archive_content = lambda cid, d, warc=None, delay=0.0, log=print: {
+        "id": cid, "status": "not_found", "kind": None, "meta": None}
+    try:
+        item = _fake_item(tmp, name="content:v2aB")
+        try:
+            P.ArchiveItem().process(item)
+            raise AssertionError("all-sub-items-failed must raise")
+        except Exception as exc:
+            assert "all 1 sub-item" in str(exc), exc
+    finally:
+        piacore.archive_content = real
+        shutil.rmtree(tmp)
+    print("test_pipeline: a nonexistent content id counts as bad; "
+          "all-sub-items-bad raises so the tracker requeues")
+
+
+def test_setbadurls():
+    tmp = tempfile.mkdtemp()
+    try:
+        item = _fake_item(tmp, name="content:1\0content:2\0content:3")
+        path = "%(item_dir)s/%(warc_file_base)s_bad-items.txt" % item
+        with open(path, "w") as fh:
+            fh.write("content:2\n")
+        P.SetBadUrls().process(item)
+        assert item["item_name"] == "content:1\0content:3", item["item_name"]
+    finally:
+        shutil.rmtree(tmp)
+    print("test_pipeline: SetBadUrls trims the aborted sub-item")
+
+
+def test_movefiles():
+    tmp = tempfile.mkdtemp()
+    try:
+        item = _fake_item(tmp, name="content:v2aB")
+        item["dict_project"], item["dict_id"] = "piapro", "nodict"
+        warc_path = ("%(item_dir)s/%(warc_file_base)s.warc." + P.WARC_EXT) % item
+        assert os.path.getsize(warc_path) == 0
+        try:
+            P.MoveFiles().process(item)
+            raise AssertionError("empty WARC must be refused")
+        except Exception as exc:
+            assert "empty" in str(exc)
+        with open(warc_path, "wb") as fh:
+            fh.write(b"x")
+        P.MoveFiles().process(item)
+        promoted = os.path.join(
+            tmp, item["warc_file_base"] + ".piapro.nodict.warc." + P.WARC_EXT)
+        assert os.path.exists(promoted)
+        assert not os.path.exists(item["item_dir"])
+    finally:
+        shutil.rmtree(tmp)
+    print("test_pipeline: MoveFiles refuses an empty WARC, then promotes")
+
+
+def test_pipeline_shape():
+    names = []
+    for t in P.pipeline.tasks:
+        inner = t.task if isinstance(t, LimitConcurrent) else t
+        label = getattr(inner, "name", type(inner).__name__)
+        names.append("LimitConcurrent(%s)" % label
+                    if isinstance(t, LimitConcurrent) else label)
+    assert names == [
+        "CheckIP", "tracker-stub", "ResolveItem", "PrepareDirectories",
+        "ArchiveItem", "SetBadUrls", "tracker-stub", "MoveFiles",
+        "LimitConcurrent(tracker-stub)", "tracker-stub",
+    ], names
+    get_item_call = _TrackerTask.calls[0]
+    assert get_item_call[1][0] == (
+        "https://legacy-api.arpa.li/piapro/multi=%d/" % P.MULTI_ITEM_SIZE
+    ), get_item_call
+    print("test_pipeline: canonical stage order, /multi=%d/ tracker url"
+          % P.MULTI_ITEM_SIZE)
+
+
+def main():
+    test_resolve()
+    test_prepare_dirs()
+    test_archive_item_mixed_kinds()
+    test_archive_item_not_found_is_bad()
+    test_setbadurls()
+    test_movefiles()
+    test_pipeline_shape()
+    print("test_pipeline: all passed")
+
+
+if __name__ == "__main__":
+    main()
