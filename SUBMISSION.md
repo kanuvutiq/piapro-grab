@@ -150,21 +150,26 @@ its pages; a nonexistent content id correctly returned `not_found`; the
 resulting WARC confirmed to carry proper response/request record pairs
 for every real HTTP transaction via `warcio`'s own `ArchiveIterator`.
 
-**Not yet done, stated plainly**: the actual ArchiveTeam Warrior appliance
-(`run-warrior3`) has not been run end-to-end against this project (unlike
-this family's bowlroll.net/tstorage.info/gaia-grab/tieba-grab siblings,
-where that was done). The pipeline.py stage machinery is covered by
-`test_pipeline.py`'s offline harness, and the core archiving logic is
-live-verified as above, but the full warrior-appliance integration path
-specifically has not been exercised this round.
+**The actual, unmodified ArchiveTeam Warrior appliance (`run-warrior3`)
+was run against this project, live, end to end** -- the same standard
+this warrior family's bowlroll.net/tstorage.info/gaia-grab/tieba-grab
+siblings' SUBMISSION.md documents, reusing the exact same mock-tracker/
+real-rsync-daemon harness (implementing the real protocol read directly
+from `seesaw/tracker.py`: `POST .../request`, `POST .../upload`,
+`POST .../done`). Only those AT-infrastructure endpoints were mocked; the
+live piapro.jp site was left completely untouched. Result: registered,
+archived two real items live (a 3D model and a music track with its full
+4.5 MB preview), uploaded valid WARCs via the real rsync daemon under the
+correct naming convention, got a tracker `done` confirmation for both.
+The WARCs pass `warcio check`. (This round also caught and fixed a real,
+separate bug: the WARC's own `software` field had been copied from a
+template and still said `tstorage-grab`.)
 
 ## 6. Still open
 
 * **No real tracker, channel, or project id.** `piapro-items`' output is
   a seed file an ArchiveTeam admin would need to load into a real
   tracker queue.
-* **`run-warrior3` end-to-end validation** (see §5) has not been done yet
-  for this specific project.
 * **Text content's full body** (see §3) is a real, confirmed gap with no
   known workaround from an anonymous request.
 * **Corpus-size estimate (§4) is from each section's own page-count
