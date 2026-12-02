@@ -179,7 +179,8 @@ def _result_summary(d):
            "preview_image_fetched": bool(rec.get("preview_image_path")),
            "mp3_preview_bytes": rec.get("mp3_preview_bytes"),
            "download_gated": meta.get("download_gated"),
-           "comments_fetched": len(rec.get("comments") or [])}
+           "comments_fetched": len(rec.get("comments") or []),
+           "outlinks": rec.get("outlinks") or []}
 
 
 class ArchiveItem(SimpleTask):
@@ -246,6 +247,18 @@ class ArchiveItem(SimpleTask):
                 fh.write("%s\n" % name)
         item["bad_items"] = [b[0] for b in bad]
         item["bad_item_reasons"] = dict(bad)
+
+        if URLS_BACKFEED_KEY:
+            all_outlinks = []
+            seen_outlinks = set()
+            for d in done:
+                for url in (d["record"].get("outlinks") or []):
+                    if url not in seen_outlinks:
+                        seen_outlinks.add(url)
+                        all_outlinks.append(url)
+            if all_outlinks:
+                submit_backfeed(all_outlinks, URLS_BACKFEED_KEY,
+                               log=item.log_output)
 
         with open("%(item_dir)s/%(warc_file_base)s_data.txt" % item, "w",
                   encoding="utf-8") as fh:

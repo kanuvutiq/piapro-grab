@@ -63,6 +63,8 @@ import warcutil
 
 BASE = "https://piapro.jp"
 UA = "Mozilla/5.0 (X11; Linux i686; rv:124.0) Gecko/20100101 Firefox/124.0"
+_INTERNAL_DOMAINS = ("piapro.jp",)   # also matches cdn./res./dl.piapro.jp
+_OUTLINK_RE = re.compile(r'https?://[^\s<>"\')\]]+')
 
 SECTION_PATHS = {"music": "/music/", "illust": "/illust/", "text": "/text/",
                  "3dm": "/3dm/"}
@@ -269,6 +271,52 @@ def fetch_comments_all(long_id, warc=None, delay=0.0, log=print, max_pages=50):
     return comments
 
 
+def extract_outlinks(texts):
+    """Same convention as this warrior family's tstorage.info/bowlroll.net/
+    deviantart.com siblings: external links found in whatever free text a
+    page exposes -- candidates for ArchiveTeam's URLs project (tracker
+    `urls`; NOT the unrelated URLTeam project). Collected only; getting
+    them INTO that project automatically needs a project-specific backfeed
+    key this project doesn't have -- see warcutil.submit_backfeed's
+    docstring and pipeline.py's PIA_URLS_BACKFEED_KEY."""
+    seen, out = set(), []
+    for text in texts:
+        if not text:
+            continue
+        for url in _OUTLINK_RE.findall(text):
+            url = url.rstrip(").,;:!?’'\"")
+            # A real, confirmed live crash found on this warrior family's
+            # newsmth-grab sibling: some real free text produces a
+            # URL-shaped substring urlsplit() raises ValueError on
+            # ("Invalid IPv6 URL") rather than just finding no hostname.
+            # Never let failing to extract one outlink abort the whole
+            # archive.
+            try:
+                host = (urllib.parse.urlsplit(url).hostname or "").lower()
+            except ValueError:
+                continue
+            if not host or any(host == d or host.endswith("." + d)
+                              for d in _INTERNAL_DOMAINS):
+                continue
+            if url not in seen:
+                seen.add(url)
+                out.append(url)
+    return out
+
+
+def write_outlinks_sidecar(page_url, outlinks, out_dir, name_prefix, warc):
+    if not outlinks:
+        return
+    import os
+    path = os.path.join(out_dir, name_prefix + ".outlinks.txt")
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write("\n".join(outlinks) + "\n")
+    if warc:
+        body = ("\n".join(outlinks) + "\n").encode("utf-8")
+        warc.write_record("resource", page_url + "#outlinks.txt", body,
+                          "text/plain")
+
+
 def archive_content(content_id, out_dir, warc=None, delay=0.0, log=print):
     """Archive one content page (any of the 4 types): metadata always;
     the preview image always (if present); a music item's full preview
@@ -276,7 +324,7 @@ def archive_content(content_id, out_dir, warc=None, delay=0.0, log=print):
     gated "download" action, which this project never attempts)."""
     rec = {"id": content_id, "status": None, "page_url": None, "kind": None,
           "meta": None, "preview_image_path": None, "mp3_preview_path": None,
-          "mp3_preview_bytes": None, "comments": []}
+          "mp3_preview_bytes": None, "comments": [], "outlinks": []}
     page_url = "%s/t/%s" % (BASE, content_id)
     rec["page_url"] = page_url
     status, body, hdrs = http_get(page_url)
@@ -320,6 +368,13 @@ def archive_content(content_id, out_dir, warc=None, delay=0.0, log=print):
     if meta.get("comment_count") and meta.get("long_id"):
         rec["comments"] = fetch_comments_all(meta["long_id"], warc=warc,
                                              delay=delay, log=log)
+
+    texts = [meta.get("description")] + meta.get("tags", []) + \
+        [c["body"] for c in rec["comments"]]
+    rec["outlinks"] = extract_outlinks(texts)
+    if out_dir:
+        write_outlinks_sidecar(page_url, rec["outlinks"], out_dir,
+                              "content_%s" % content_id, warc)
 
     rec["status"] = "archived"
     return rec

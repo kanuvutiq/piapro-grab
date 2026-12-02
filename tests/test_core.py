@@ -85,6 +85,15 @@ FAKE_COMMENT_PAGE_1 = (
 
 FAKE_COMMENT_PAGE_EMPTY = '<html><body>no more comments here</body></html>'
 
+FAKE_COMMENT_PAGE_WITH_LINK = (
+    '<html><body>'
+    '<p class="comment_username"><a href="/userc">UserC</a></p>'
+    '<p class="comment_type">ご意見・ご感想</p></div>'
+    '<p class="comment_txt">Check out my cover: https://example.com/my-cover</p>'
+    '<div class="comment_infoarea"><p class="comment_date">2026/01/04 00:00:00</p></div>'
+    '</body></html>'
+)
+
 FAKE_IMAGE_BYTES = b"\xff\xd8\xff-fake-jpeg-bytes"
 FAKE_MP3_BYTES = b"FAKEMP3BYTES" * 1000
 
@@ -276,6 +285,94 @@ def test_archive_content_fetches_comments_when_present():
           "its own media url")
 
 
+def test_extract_outlinks():
+    outlinks = piacore.extract_outlinks([
+        "check this out https://example.com/cool-thing",
+        "nothing here", None,
+        "my own page https://piapro.jp/t/other and cdn "
+        "https://cdn.piapro.jp/thumb_i/x.jpg shouldn't count",
+        "duplicate https://example.com/cool-thing again",
+    ])
+    assert outlinks == ["https://example.com/cool-thing"]
+    print("test_core: extract_outlinks keeps real external links, drops "
+          "piapro.jp/its cdn subdomains, and dedupes")
+
+
+def test_extract_outlinks_survives_an_unparseable_url_shaped_string():
+    """A real, confirmed live crash found on this warrior family's
+    newsmth-grab sibling: urlsplit() can raise ValueError ('Invalid IPv6
+    URL') on some URL-shaped substring instead of just finding no
+    hostname. One bad match must not swallow the good match right after
+    it either."""
+    outlinks = piacore.extract_outlinks([
+        "bad http://example.com·[FROM: 1.2.3.4] but good "
+        "https://real.example/x",
+    ])
+    assert outlinks == ["https://real.example/x"]
+    print("test_core: extract_outlinks skips an unparseable URL-shaped "
+          "string instead of crashing, and still finds the good link "
+          "after it")
+
+
+def test_archive_content_collects_and_writes_outlinks():
+    def fake_http_get(url, **kw):
+        if url == "https://piapro.jp/t/commented1":
+            return _fake_response(200, FAKE_ILLUST_WITH_COMMENTS_PAGE)
+        if url == ("https://cdn.piapro.jp/thumb_i/xx/"
+                  "abcd1234abcd5678_20260101000000_0860_0600.jpg"):
+            return _fake_response(200, FAKE_IMAGE_BYTES,
+                                  {"Content-Type": "image/jpeg"})
+        if url == "https://piapro.jp/content/comment_list/abcd1234abcd5678/1":
+            return _fake_response(200, FAKE_COMMENT_PAGE_1)
+        if url == "https://piapro.jp/content/comment_list/abcd1234abcd5678/2":
+            return _fake_response(200, FAKE_COMMENT_PAGE_EMPTY)
+        raise AssertionError("unexpected request: %s" % url)
+
+    real = piacore.http_get
+    piacore.http_get = fake_http_get
+    tmp = tempfile.mkdtemp()
+    try:
+        rec = piacore.archive_content("commented1", tmp, warc=None, delay=0,
+                                      log=lambda *_: None)
+    finally:
+        piacore.http_get = real
+    assert rec["status"] == "archived"
+    assert rec["outlinks"] == []   # this fixture's text has no real links
+    sidecar = os.path.join(tmp, "content_commented1.outlinks.txt")
+    assert not os.path.exists(sidecar)   # no sidecar written when empty
+    print("test_core: archive_content collects outlinks from description, "
+          "tags and comments (none in this fixture, so no sidecar)")
+
+
+def test_archive_content_writes_outlinks_sidecar_when_found():
+    def fake_http_get(url, **kw):
+        if url == "https://piapro.jp/t/commented1":
+            return _fake_response(200, FAKE_ILLUST_WITH_COMMENTS_PAGE)
+        if url == ("https://cdn.piapro.jp/thumb_i/xx/"
+                  "abcd1234abcd5678_20260101000000_0860_0600.jpg"):
+            return _fake_response(200, FAKE_IMAGE_BYTES,
+                                  {"Content-Type": "image/jpeg"})
+        if url == "https://piapro.jp/content/comment_list/abcd1234abcd5678/1":
+            return _fake_response(200, FAKE_COMMENT_PAGE_WITH_LINK)
+        if url == "https://piapro.jp/content/comment_list/abcd1234abcd5678/2":
+            return _fake_response(200, FAKE_COMMENT_PAGE_EMPTY)
+        raise AssertionError("unexpected request: %s" % url)
+
+    real = piacore.http_get
+    piacore.http_get = fake_http_get
+    tmp = tempfile.mkdtemp()
+    try:
+        rec = piacore.archive_content("commented1", tmp, warc=None, delay=0,
+                                      log=lambda *_: None)
+    finally:
+        piacore.http_get = real
+    assert rec["outlinks"] == ["https://example.com/my-cover"]
+    sidecar = os.path.join(tmp, "content_commented1.outlinks.txt")
+    assert open(sidecar).read() == "https://example.com/my-cover\n"
+    print("test_core: archive_content writes a real outlinks sidecar file "
+          "when a comment's text actually contains an external link")
+
+
 def test_parse_section_page():
     html = ('<a href="/t/aaaa">x</a><a href="/t/bbbb">y</a>'
            '<div class="pager_list">'
@@ -336,6 +433,10 @@ def main():
     test_parse_comment_page()
     test_fetch_comments_all_paginates_until_empty()
     test_archive_content_fetches_comments_when_present()
+    test_extract_outlinks()
+    test_extract_outlinks_survives_an_unparseable_url_shaped_string()
+    test_archive_content_collects_and_writes_outlinks()
+    test_archive_content_writes_outlinks_sidecar_when_found()
     test_parse_section_page()
     test_warc_output_shape()
     print("test_core: all assertions passed")
