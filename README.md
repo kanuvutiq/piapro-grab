@@ -25,7 +25,16 @@ whatever bytes are publicly reachable without an account:
 The "download" (original/full-resolution) action is login-gated on every
 single content type (confirmed live against a real example of each) and
 is never attempted -- the same "never bypass an access control" rule
-every project in this family follows. **Comments, by contrast, carry no
+every project in this family follows. Checked specifically for a
+DeviantArt-style bypass (that project's CDN hands out a capped-but-usable
+token to anonymous requests, letting the native resolution be
+reconstructed without a real download permission) -- **no equivalent
+exists here**: the real download host (`dl.piapro.jp`) is a CloudFront
+signed-URL/signed-cookie distribution, confirmed live via a real
+`MissingKey` response, cryptographically unforgeable without the
+server's own private key; the public preview host is an architecturally
+separate, fixed-file S3 bucket with no dynamic resize parameter to
+escalate. See `SUBMISSION.md` §2 for the full technical detail. **Comments, by contrast, carry no
 login gate at all** -- confirmed live: a real example with 49 real
 comments was fetched completely, anonymously, via the site's own
 comment-list endpoint, with zero prompt-login responses anywhere in the

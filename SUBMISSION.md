@@ -40,6 +40,28 @@ content type -- confirmed live against a real example of each:
 | 3D model | rendered thumbnail image | the model file itself (zip/mpo/x) |
 | text | title, tags, a short excerpt | the full body text (see §3) |
 
+Checked specifically for a DeviantArt-style bypass (that project's own
+`image.operations` CDN token permits arbitrary crop windows up to the
+real native resolution even for an anonymous request, letting this
+warrior family's deviantart-grab sibling reconstruct full images without
+a download permission) -- **no equivalent exists here, confirmed live**:
+`cdn.piapro.jp` (the public preview host) is a plain Amazon S3 bucket
+behind CloudFront serving fixed, individually pre-generated derivative
+files at exact, non-guessable paths -- every probed variant (a different
+resolution suffix, no suffix, `thumb_l`/`orig`/`original`/`full` path
+prefixes) returned a flat S3 `AccessDenied` for "no such object", not a
+dynamic resize. The real download host, `dl.piapro.jp` (named in the
+ArchiveTeam wiki's own existing notes on this site), is a **CloudFront
+signed-URL/signed-cookie distribution**: a probed real audio path
+returned `MissingKey: Missing Key-Pair-Id query parameter or cookie
+value` -- AWS's standard signature-based access control, cryptographically
+unforgeable without the server's own private key, minted only for an
+authenticated session. There is no capped-but-usable token handed to
+anonymous requests here the way DeviantArt's is -- an anonymous request
+gets no token at all, and the preview/original files are architecturally
+unrelated (different host, no shared signing scheme), not a smaller
+window of the same resource.
+
 ## 2a. Comments: the one thing that is NOT login-gated
 
 Unlike every content type's own "download" action, the comment-list
