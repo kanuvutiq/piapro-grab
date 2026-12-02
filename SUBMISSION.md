@@ -131,8 +131,8 @@ page's own title) matched the section it was discovered in.
 ## 5. Test status
 
 ```
-$ python3 tests/test_core.py      # 11 test functions, all pass
-$ python3 tests/test_pipeline.py  # 7 test functions, all pass
+$ python3 tests/test_core.py      # 15 test functions, all pass
+$ python3 tests/test_pipeline.py  # 8 test functions, all pass
 ```
 
 (`piapro-items` has its own `tests/test_items.py`, 5 test functions, all
@@ -164,6 +164,20 @@ correct naming convention, got a tracker `done` confirmation for both.
 The WARCs pass `warcio check`. (This round also caught and fixed a real,
 separate bug: the WARC's own `software` field had been copied from a
 template and still said `tstorage-grab`.)
+
+**Outlink extraction/backfeed added after this round of validation**,
+matching every one of this warrior family's older siblings: a content
+item's description, tags, and comment bodies are now scanned for
+external links (`piacore.extract_outlinks()`), written to a WARC
+`resource` record/sidecar file, and optionally fed live into
+ArchiveTeam's URLs project via `warcutil.submit_backfeed()` when an
+operator sets `PIA_URLS_BACKFEED_KEY` (off by default, same convention
+as README.md documents). This project's own implementation already
+includes a fix for a real bug a sibling project (`newsmth-grab`)
+surfaced while adding the identical feature: `urlsplit()` can raise
+`ValueError` ("Invalid IPv6 URL") on some real URL-shaped text instead of
+just finding no hostname, which would otherwise crash the whole archive
+call -- guarded against here from the start, with a regression test.
 
 ## 6. Still open
 
