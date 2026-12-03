@@ -77,7 +77,7 @@ VERSION = "20261202.01"
 USER_AGENT = piacore.UA
 OPERATOR = "Archive Team"
 TRACKER_ID = "piapro"
-TRACKER_HOST = "legacy-api.arpa.li"
+TRACKER_HOST = "v1.api.tracker.archiveteam.org"
 MULTI_ITEM_SIZE = 30   # mostly small text/html fetches; a music item's
                       # preview mp3 can be several MB, so not pushed higher
 
