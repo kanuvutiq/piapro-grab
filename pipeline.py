@@ -77,7 +77,7 @@ VERSION = "20261202.01"
 USER_AGENT = piacore.UA
 OPERATOR = "Archive Team"
 TRACKER_ID = "piapro"
-TRACKER_HOST = "v1.api.tracker.archiveteam.org"
+TRACKER_HOST = "legacy-api.arpa.li"
 MULTI_ITEM_SIZE = 30   # mostly small text/html fetches; a music item's
                       # preview mp3 can be several MB, so not pushed higher
 
@@ -199,10 +199,11 @@ class ArchiveItem(SimpleTask):
                           extra_fields={
                               "operator": OPERATOR,
                               "http-header-user-agent": USER_AGENT,
-                              "piapro-dld-script-version": VERSION,
-                              "piapro-item":
+                              "x-wget-at-project-version": VERSION,
+                              "x-wget-at-project-name": TRACKER_ID,
+                              "x-wget-at-project-item-name":
                                   item["item_name"].replace("\0", " ")[:200],
-                              "piapro-item-count": str(item["item_count"]),
+                              "x-wget-at-project-item-count": str(item["item_count"]),
                               "archiver": SOFTWARE,
                           })
         started = time.time()
